@@ -49,3 +49,8 @@ md-checkin/config.js
 
 # md-checkin: personal task data written by wf_checkin.py
 md-checkin/checkin-data.js
+
+# md-checkin: diary feeds (secret iCal links) and the data written from them
+md-checkin/calendar-feeds.txt
+md-checkin/calendar-data.js
+md-checkin/calendar-data.tmp

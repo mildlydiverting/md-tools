@@ -1,0 +1,10 @@
+# Copy this file to calendar-feeds.txt (gitignored) and add your iCal links.
+# One per line. The name before | is optional and shows on the page when
+# you have more than one calendar.
+#
+# Google Calendar: Settings > click a calendar > Integrate calendar >
+# "Secret address in iCal format". That link is a password: anyone with it
+# can read the calendar. Keep it in calendar-feeds.txt only.
+#
+# Kim | https://calendar.google.com/calendar/ical/.../private-.../basic.ics
+# Holidays | https://calendar.google.com/calendar/ical/en-gb.uk%23holiday%40group.v.calendar.google.com/public/basic.ics

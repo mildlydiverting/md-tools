@@ -103,4 +103,46 @@ const e = await L.collect(L.makeApi('k', fakeWorkflowy().fetch), T, 14);
 assert.equal(e.todayItems.length + e.earlier.length + e.inbox.length, 0);
 
 assert.equal(L.plain('<b>Hi</b> &amp; bye'), 'Hi & bye');
+
+// ---- Outline tree from a flat export
+const flat = [
+  { id: 'p', parent_id: null, name: 'Projects', priority: 2, completed: false, data: { layoutMode: 'h1' } },
+  { id: 'i', parent_id: null, name: 'Ideas', priority: 1, completed: false, data: {} },
+  { id: 'a', parent_id: 'p', name: '<b>Alpha</b>', priority: 2, completed: false, data: { layoutMode: 'todo' } },
+  { id: 'b', parent_id: 'p', name: 'Beta', priority: 1, completed: true, data: { layoutMode: 'todo' } },
+  { id: 'b1', parent_id: 'b', name: 'Under done', priority: 1, completed: false, data: {} },
+  { id: 'm', parent_id: 'i', name: 'Alpha', priority: 1, completed: false, data: { mirror: { origin_id: 'a' } } }
+];
+let tree = L.buildTree(flat, false);
+eq(tree.map(n => n.text), ['Ideas', 'Projects'], 'top level sorted by priority');
+eq(tree[1].children.map(n => n.text), ['Alpha'], 'done node and its children hidden');
+eq(tree[0].children[0], { id: 'm', targetId: 'a', mirror: true, text: 'Alpha', layout: 'todo', done: false, children: [] });
+tree = L.buildTree(flat, true);
+eq(tree[1].children.map(n => n.text), ['Beta', 'Alpha'], 'show completed');
+eq(tree[1].children[0].children.map(n => n.text), ['Under done']);
+flat[2].completed = true;   // origin done -> mirror shows done, hidden by default
+eq(L.buildTree(flat, false)[0].children, [], 'mirror of a done task hidden');
+// ---- Search index
+const ox = [
+  { id: 'cal', parent_id: null, name: 'Calendar', priority: 9, completed: false, data: {} },
+  { id: 'd', parent_id: 'cal', name: '2026-11-23', priority: 1, completed: false, data: {} },
+  { id: 'h', parent_id: 'd', name: 'Three things', priority: 1, completed: false, data: { layoutMode: 'h2' } },
+  { id: 'mm', parent_id: 'h', name: 'Email Jo about booking', priority: 1, completed: false, data: { mirror: { origin_id: 'e' } } },
+  { id: 'w', parent_id: null, name: 'Work', priority: 1, completed: false, data: {} },
+  { id: 'e', parent_id: 'w', name: 'Email Jo about booking', priority: 1, completed: false, data: { layoutMode: 'todo' } },
+  { id: 'x', parent_id: 'w', name: 'Old project', priority: 2, completed: true, data: {} },
+  { id: 'x1', parent_id: 'x', name: 'Email the printer', priority: 1, completed: false, data: {} },
+  { id: 'j', parent_id: 'w', name: 'Jobs (c++) list', priority: 3, completed: false, data: {} },
+  { id: 'r', parent_id: 'w', name: 'Re-email Jo', priority: 4, completed: false, data: {} }
+];
+const idx = L.buildIndex(ox, 'cal');
+eq(idx.map(r => r.id).sort(), ['e', 'j', 'r', 'w'], 'no calendar, mirrors, done or under-done');
+eq(L.searchIndex(idx, 'email jo', 5), [
+  { id: 'e', text: 'Email Jo about booking', path: 'Work' },
+  { id: 'r', text: 'Re-email Jo', path: 'Work' }], 'starts-with first');
+eq(L.searchIndex(idx, 'JO EMAIL', 5).length, 2, 'any order, any case');
+eq(L.searchIndex(idx, 'c++', 5).map(r => r.id), ['j'], 'regex characters are safe');
+eq(L.searchIndex(idx, '  ', 5), []);
+eq(L.searchIndex(idx, 'work re-email', 5).map(r => r.id), ['r'], 'folder words count');
+eq(L.searchIndex(idx, 'work', 5).map(r => r.id)[0], 'w', 'text matches before path-only');
 console.log('All page logic tests passed.');

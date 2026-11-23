@@ -1,7 +1,24 @@
 <!DOCTYPE html>
 <!--
-  Three Things — v5.0 (2026-11-21)
+  Three Things — v5.3 (2026-11-23)
   Changelog
+  v5.3: Diary is now your own list, day by day, in the page's style, from
+        iCal feeds. cal_fetch.py reads the feeds (calendar-feeds.txt) and
+        writes calendar-data.js, which this page loads. Today's events are
+        offered in the "Fixed in the diary today" box. The Google embed
+        and calendarEmbed setting are gone.
+  v5.2: Each of the three prompts is one search box. Typing searches the
+        whole outline, folder names included (open items only, not day pages); pick a match to
+        use that task, or "Add new" to make one in the Inbox. An empty
+        box suggests Inbox and earlier tasks. Arrow keys and Enter work.
+        The outline now loads with the page, since search needs it.
+  v5.1: "All of Workflowy": a collapsed section on the right with your
+        whole outline, including things not on today. Folders open one
+        level at a time; todos can be ticked. Loads when first opened
+        (Workflowy allows the full export once a minute). Link to
+        Workflowy. "Diary": a collapsed Google Calendar agenda on the
+        left. The embed link lives in config.js as calendarEmbed, since
+        it contains your address.
   v5.0: Live from Workflowy. No file to drop. Today's three things are
         mirrors under a "Three things" heading on the day's calendar
         page. Tick to complete, untick to reopen; both write straight to
@@ -111,37 +128,29 @@
   .sub-title { font-weight:700; font-size:var(--text-base); margin:var(--space-l) 0 var(--space-2xs); }
 
   /* =================================================================== FORM */
-  .slot { margin-block-end:var(--space-m); }
+  .slot { margin-block-end:var(--space-s); }
   .slot-label { display:block; font-weight:700; margin:0 0 var(--space-2xs); }
-  .or { display:block; font-size:var(--text-sm); color:var(--color-text-muted); margin:var(--space-3xs) 0; }
   input[type=text] { display:block; inline-size:100%; font-family:inherit; font-size:var(--text-base); padding:var(--space-2xs); border:var(--border); border-radius:var(--radius-m); background:var(--color-bg); color:var(--color-text); }
   input[type=text]::placeholder { color:var(--color-text-muted); }
   input[type=text]:hover { border-color:var(--color-text-muted); }
 
-  /* ---- Dropdown: native <select> for keyboard and screen readers,
-          redrawn to match the text inputs. Chevron drawn in CSS so it
-          follows the theme colour. */
-  .select { position:relative; display:block; }
-  .select select {
-    appearance:none; -webkit-appearance:none;
-    display:block; inline-size:100%;
-    font-family:inherit; font-size:var(--text-base); line-height:1.5;
-    padding:var(--space-2xs) calc(var(--space-2xs) * 4) var(--space-2xs) var(--space-2xs);
-    border:var(--border); border-radius:var(--radius-m);
-    background:var(--color-bg); color:var(--color-text);
-    cursor:pointer; text-overflow:ellipsis;
+  /* ---- Search box with suggestions (ARIA combobox). The list hangs
+          under the input, same border and corners. */
+  .combo { position:relative; }
+  .combo-list {
+    position:absolute; z-index:10; inset-inline:0; inset-block-start:calc(100% + 2px);
+    margin:0; padding:var(--space-3xs) 0; list-style:none;
+    background:var(--color-bg); border:1px solid var(--color-text-muted); border-radius:var(--radius-m);
+    max-block-size:20rem; overflow:auto;
+    box-shadow:0 6px 18px rgba(0,0,0,0.12);
   }
-  .select select:hover { border-color:var(--color-text-muted); }
-  .select::after {
-    content:""; position:absolute; pointer-events:none;
-    inset-inline-end:var(--space-xs); inset-block-start:50%;
-    inline-size:0.55em; block-size:0.55em;
-    border-inline-end:2px solid var(--color-text-muted);
-    border-block-end:2px solid var(--color-text-muted);
-    transform:translateY(-70%) rotate(45deg);
-  }
-  .select select:disabled { color:var(--color-text-muted); cursor:default; }
-  .select select option, .select select optgroup { background:var(--color-bg); color:var(--color-text); }
+  .combo-list li { padding:var(--space-3xs) var(--space-2xs); cursor:pointer; line-height:1.35; }
+  .combo-list li + li { margin-block-start:2px; }
+  .combo-list li[aria-selected="true"], .combo-list li:hover { background:var(--color-surface); }
+  .combo-list li[aria-selected="true"] { box-shadow:inset 3px 0 0 var(--color-accent); }
+  .combo-list .path { display:block; font-size:var(--text-sm); color:var(--color-text-muted); }
+  .combo-list li.new { color:var(--color-accent); }
+  .picked { font-size:var(--text-sm); color:var(--color-text-muted); min-height:1.5em; margin-block-start:var(--space-3xs); }
 
   /* ---- Checkbox: native input, redrawn. Square, terracotta when ticked,
           a drawn tick (no icon font). */
@@ -177,6 +186,7 @@
   .note code { font-family:var(--font-mono); }
   .status { font-size:var(--text-sm); color:var(--color-accent); font-weight:500; margin-block-start:var(--space-2xs); min-height:1.5em; }
   .muted { color:var(--color-text-muted); font-size:var(--text-sm); }
+  .status:empty { min-height:0; margin:0; }
 
   /* =================================================================== TASK LISTS */
   .tasks { list-style:none; margin:0; padding:0; }
@@ -187,6 +197,60 @@
   .mark { display:inline-block; min-width:1.4em; text-align:center; background:var(--color-cta-bg); color:var(--color-cta-text); font-weight:700; font-size:var(--text-sm); border-radius:var(--radius-s); margin-inline-end:var(--space-3xs); text-decoration:none; }
   .age { font-size:var(--text-sm); color:var(--color-accent); font-weight:700; white-space:nowrap; }
   .empty { color:var(--color-text-muted); padding-block:var(--space-2xs); }
+
+  /* =================================================================== ACCORDIONS
+     Native <details>, so keyboard and screen readers work. Chevron drawn
+     in CSS to match the dropdowns. */
+  details > summary { list-style:none; cursor:pointer; display:flex; align-items:baseline; gap:var(--space-2xs); }
+  details > summary::-webkit-details-marker { display:none; }
+  details > summary::before {
+    content:""; flex:none; inline-size:0.5em; block-size:0.5em;
+    border-inline-end:2px solid var(--color-text-muted); border-block-end:2px solid var(--color-text-muted);
+    transform:translateY(-0.1em) rotate(-45deg); transition:transform var(--transition);
+  }
+  details[open] > summary::before { transform:translateY(-0.25em) rotate(45deg); }
+  details > summary:hover::before { border-color:var(--color-accent); }
+  .section { margin-block-start:var(--space-l); }
+  .section > summary { font-weight:700; font-size:var(--text-base); }
+  .section-body { margin-block-start:var(--space-s); }
+  .section-tools { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-s); margin-block-end:var(--space-s); font-size:var(--text-sm); }
+  .inline-check { display:inline-flex; align-items:center; gap:var(--space-2xs); cursor:pointer; }
+  .inline-check .check { --control-size:1.15rem; }
+
+  /* Diary */
+  .diary { margin-block:0 var(--space-l); }
+  .days { margin:0; }
+  .day + .day { margin-block-start:var(--space-s); }
+  .day-name { font-weight:700; font-size:var(--text-base); margin:0 0 var(--space-3xs); }
+  .day-name .rel { color:var(--color-accent); }
+  .events { list-style:none; margin:0; padding:0; }
+  .event { position:relative; display:grid; grid-template-columns:6.5em minmax(0,1fr); gap:var(--space-2xs); padding-block:var(--space-3xs); }
+  .event .when { color:var(--color-text-muted); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .event .what { overflow-wrap:anywhere; }
+  .event .where { display:block; font-size:var(--text-sm); color:var(--color-text-muted); white-space:pre-line; }
+  .event.past .title, .event.past .when { color:var(--color-text-muted); }
+  .event.past .title { text-decoration:line-through; text-decoration-color:var(--color-text-muted); }
+  /* Happening now: a bar in the margin, so the columns don't move */
+  .event.now::before { content:""; position:absolute; inset-block:var(--space-3xs); inset-inline-start:calc(-1 * var(--space-2xs)); inline-size:3px; background:var(--color-accent); }
+  .event.now .when { color:var(--color-accent); font-weight:700; }
+  .no-events { color:var(--color-text-muted); margin:0; }
+
+  /* Outline: one level of indent per depth, no rules */
+  .outline, .outline ul { list-style:none; margin:0; padding:0; }
+  .outline ul { padding-inline-start:var(--space-m); }
+  .outline li { margin:0; }
+  .node { display:flex; align-items:flex-start; gap:var(--space-2xs); padding-block:var(--space-3xs); }
+  .node > details { flex:1; min-inline-size:0; }
+  .node > .text, .node > details > summary { flex:1; min-inline-size:0; overflow-wrap:anywhere; }
+  .node .check { --control-size:1.15rem; margin-block-start:0.2em; }
+  /* One lead column per row, the width of a checkbox: a chevron, a
+     checkbox, or empty space, so siblings line up. */
+  .outline summary::before { margin-inline:0.3rem 0.35rem; }
+  .node.leaf:not(:has(> .check)) > .text { padding-inline-start:calc(1.15rem + var(--space-2xs)); }
+  .node.done .text, .node.done > details > summary { text-decoration:line-through; color:var(--color-text-muted); }
+  .node.heading > .text, .node.heading > details > summary { font-weight:700; }
+  .node .count { color:var(--color-text-muted); font-size:var(--text-sm); }
+  .node .mirror { color:var(--color-text-muted); font-size:var(--text-sm); }
 </style>
 </head>
 <body>
@@ -207,6 +271,10 @@
   <div class="panes" id="panes">
     <!-- LEFT: plan today -->
     <section aria-labelledby="planTitle">
+      <details class="section diary" id="diary" open>
+        <summary>Diary</summary>
+        <div class="section-body" id="diaryBody"></div>
+      </details>
       <h2 class="pane-title" id="planTitle">Plan today</h2>
       <div id="form"></div>
       <div class="buttons">
@@ -230,11 +298,24 @@
       </div>
 
       <p class="muted" id="footer"></p>
+
+      <details class="section" id="allWf">
+        <summary>All of Workflowy</summary>
+        <div class="section-body">
+          <div class="section-tools">
+            <a href="https://workflowy.com/" target="_blank" rel="noopener">Open Workflowy</a>
+            <label class="inline-check"><input class="check" type="checkbox" id="showDone" data-ui="1"> Show completed</label>
+          </div>
+          <div class="status" id="outlineStatus" aria-live="polite"></div>
+          <ul class="outline" id="outline"></ul>
+        </div>
+      </details>
     </section>
   </div>
 </div>
 
 <script src="config.js"></script>
+<script src="calendar-data.js" onerror="window.CHECKIN_CALENDAR_MISSING = true"></script>
 <script>
 /* ==== LOGIC (no DOM; tested by test_checkin_page.mjs) ================ */
 const HEADING = 'Three things';
@@ -259,6 +340,7 @@ function makeApi(key, fetchFn) {
   return {
     children: id => req('GET', '/nodes?parent_id=' + encodeURIComponent(id)).then(r => r.nodes || []),
     node: id => req('GET', '/nodes/' + encodeURIComponent(id)).then(r => r.node),
+    exportAll: () => req('GET', '/nodes-export').then(r => r.nodes || []),
     create: body => req('POST', '/nodes', body),
     mirror: (id, parent) => req('POST', '/nodes/' + id + '/mirror', { parent_id: parent, position: 'bottom' }),
     unmirror: id => req('DELETE', '/nodes/' + id + '/mirror'),
@@ -374,7 +456,79 @@ async function addToToday(api, today, entries, onTodayIds) {
   return { added, skipped };
 }
 
-if (typeof module !== 'undefined') module.exports = { makeApi, collect, addToToday, ensureHeading, addDays, daysBetween, plain };
+// Flat export -> tree. Mirrors take done state from their origin, and
+// ticking one targets the origin. Completed nodes (and everything under
+// them) drop out unless showDone.
+function buildTree(nodes, showDone) {
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const kids = new Map();
+  for (const n of nodes) {
+    const p = n.parent_id || null;
+    if (!kids.has(p)) kids.set(p, []);
+    kids.get(p).push(n);
+  }
+  const make = n => {
+    const originId = (n.data && n.data.mirror && n.data.mirror.origin_id) || null;
+    const origin = originId ? byId.get(originId) : null;
+    const done = !!(origin ? origin.completed : n.completed);
+    return {
+      id: n.id, targetId: originId || n.id, mirror: !!originId,
+      text: plain(n.name) || plain(origin && origin.name),
+      layout: (n.data && n.data.layoutMode) || (origin && origin.data && origin.data.layoutMode) || 'bullets',
+      done,
+      children: (kids.get(n.id) || []).slice().sort(byPriority)
+        .filter(c => showDone || !c.completed).map(make)
+        .filter(c => showDone || !c.done)
+    };
+  };
+  return (kids.get(null) || []).slice().sort(byPriority)
+    .filter(n => showDone || !n.completed).map(make).filter(n => showDone || !n.done);
+}
+
+// Searchable list of open nodes: not completed, not under a completed
+// node, not mirrors (their origin is listed instead), and not under the
+// calendar root (day pages and their Three things). Path = ancestors.
+function buildIndex(nodes, calendarId) {
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const out = [];
+  for (const n of nodes) {
+    if (n.completed || (n.data && n.data.mirror && n.data.mirror.origin_id)) continue;
+    const text = plain(n.name);
+    if (!text) continue;
+    const path = []; let p = n.parent_id, ok = n.id !== calendarId, guard = 0;
+    while (p && ok && guard++ < 50) {
+      const a = byId.get(p);
+      if (!a) break;
+      if (a.id === calendarId || a.completed) ok = false;
+      path.unshift(plain(a.name));
+      p = a.parent_id;
+    }
+    if (!ok) continue;
+    const pathText = path.join(' › ');
+    out.push({ id: n.id, text, lower: text.toLowerCase(), pathLower: pathText.toLowerCase(), path: pathText, todo: !!(n.data && n.data.layoutMode === 'todo') });
+  }
+  return out;
+}
+
+// Every word must appear, in the text or its folder path. Best first:
+// text starts with the query, then a word in the text starts with it,
+// then anywhere in the text, then matches that need the path; todos
+// before plain bullets; shorter before longer.
+function searchIndex(index, query, limit) {
+  const q = query.toLowerCase().trim();
+  const words = q.split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const scored = [];
+  for (const r of index) {
+    if (!words.every(w => r.lower.includes(w) || r.pathLower.includes(w))) continue;
+    const rank = !words.every(w => r.lower.includes(w)) ? 3 : r.lower.startsWith(q) ? 0 : new RegExp('(^|[^a-z0-9])' + words[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(r.lower) ? 1 : 2;
+    scored.push([rank, r.todo ? 0 : 1, r.text.length, r]);
+  }
+  scored.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  return scored.slice(0, limit).map(x => ({ id: x[3].id, text: x[3].text, path: x[3].path }));
+}
+
+if (typeof module !== 'undefined') module.exports = { makeApi, collect, addToToday, ensureHeading, addDays, daysBetween, plain, buildTree, buildIndex, searchIndex };
 /* ==== END LOGIC ====================================================== */
 </script>
 <script>
@@ -408,6 +562,63 @@ $('themeToggle').onclick = () => {
 };
 showTheme();
 
+// ---- Diary: day-by-day list from calendar-data.js, written by
+// cal_fetch.py from your iCal feeds. Works without the Workflowy key.
+const CAL = window.CHECKIN_CALENDAR || null;
+function diaryToday() {
+  const d = CAL && CAL.days.find(x => x.date === TODAY);
+  return d ? d.events : [];
+}
+function whenText(e) {
+  if (e.allDay) return 'All day';
+  if (e.startsBefore) return e.endsAfter ? 'All day' : 'until ' + e.endTime;
+  if (e.endsAfter) return 'from ' + e.startTime;
+  return e.startTime + (e.endTime ? '–' + e.endTime : '');
+}
+(function diary() {
+  const body = $('diaryBody');
+  if (store.get('diaryOpen') === '0') $('diary').open = false;
+  $('diary').addEventListener('toggle', () => store.set('diaryOpen', $('diary').open ? '1' : '0'));
+  if (!CAL) {
+    body.innerHTML = '<p class="muted">No diary yet. In Terminal, in this folder: <code>python3 cal_fetch.py</code>. ' +
+      'It reads the iCal links in <code>calendar-feeds.txt</code> (see the top of <code>cal_fetch.py</code>).</p>';
+    return;
+  }
+  const calendars = new Set(CAL.days.flatMap(d => d.events.map(e => e.calendar)).filter(Boolean));
+  const dayLabel = iso => {
+    const [y, m, d] = iso.split('-').map(Number);
+    const name = new Date(y, m - 1, d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+    const diff = daysBetween(TODAY, iso);
+    return diff === 0 ? '<span class="rel">Today</span> · ' + esc(name)
+         : diff === 1 ? '<span class="rel">Tomorrow</span> · ' + esc(name) : esc(name);
+  };
+  function draw() {
+    const now = Date.now();
+    const days = CAL.days.filter(d => d.date >= TODAY);
+    body.innerHTML = '<div class="days">' + days.map(d =>
+      '<section class="day" aria-label="' + esc(d.date) + '"><h3 class="day-name">' + dayLabel(d.date) + '</h3>' +
+      (d.events.length ? '<ul class="events">' + d.events.map(e => {
+        const past = d.date === TODAY && !e.allDay && new Date(e.end).getTime() <= now;
+        const live = d.date === TODAY && !e.allDay && new Date(e.start).getTime() <= now && new Date(e.end).getTime() > now;
+        return '<li class="event' + (past ? ' past' : '') + (live ? ' now' : '') + '">' +
+          '<span class="when">' + esc(whenText(e)) + '</span>' +
+          '<span class="what"><span class="title">' + esc(e.title) + '</span>' +
+            (e.location ? '<span class="where">' + esc(e.location) + '</span>' : '') +
+            (calendars.size > 1 && e.calendar ? '<span class="where">' + esc(e.calendar) + '</span>' : '') +
+          '</span></li>';
+      }).join('') + '</ul>' : '<p class="no-events">Nothing in the diary.</p>') +
+      '</section>').join('') + '</div>';
+    const made = new Date(CAL.generated);
+    const hours = (now - made.getTime()) / 3600000;
+    let foot = 'Updated ' + made.toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.';
+    if (hours > 3 || !days.length) foot += ' Run <code>python3 cal_fetch.py</code> to refresh.';
+    if (CAL.errors && CAL.errors.length) foot += '<br>Couldn\'t read: ' + CAL.errors.map(esc).join('; ');
+    body.insertAdjacentHTML('beforeend', '<p class="muted">' + foot + '</p>');
+  }
+  draw();
+  setInterval(draw, 5 * 60000);   // keeps "now" and past events right through the day
+})();
+
 // ---- No key: explain, stop.
 if (!KEY) {
   $('setup').hidden = false;
@@ -426,65 +637,141 @@ function start() {
   const api = makeApi(KEY);
   let state = null;
 
-  // ---- Form: three prompts, each a dropdown or new text.
+  // ---- Form: three prompts, each one search box. Typing searches the
+  // whole outline; picking a match uses that task, otherwise the text
+  // becomes a new task. An empty box shows Inbox and earlier tasks.
   const PROMPTS = [
     ['Fixed in the diary today', 'e.g. teaching 10am'],
     ["Will feel worse if it doesn't move today", "e.g. reply to Jo's email"],
     ['Quick win', 'e.g. book dentist']
   ];
   $('form').innerHTML = PROMPTS.map(([label, ph], n) =>
-    '<div class="slot" role="group" aria-labelledby="l' + n + '">' +
-      '<span class="slot-label" id="l' + n + '">' + esc(label) + '</span>' +
-      '<span class="select"><select id="s' + n + '" aria-label="' + esc(label) + ': pick a task"></select></span>' +
-      '<span class="or">or a new one</span>' +
-      '<input type="text" id="t' + n + '" aria-label="' + esc(label) + ': new task" placeholder="' + esc(ph) + '">' +
+    '<div class="slot">' +
+      '<label class="slot-label" for="t' + n + '">' + esc(label) + '</label>' +
+      '<div class="combo">' +
+        '<input type="text" id="t' + n + '" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lb' + n + '" autocomplete="off" placeholder="Search, or type a new task">' +
+        '<ul class="combo-list" id="lb' + n + '" role="listbox" aria-label="Matching tasks" hidden></ul>' +
+      '</div>' +
+      '<div class="picked" id="p' + n + '" aria-live="polite"></div>' +
     '</div>'
   ).join('');
-  const selects = PROMPTS.map((_, n) => $('s' + n));
-  const inputs = PROMPTS.map((_, n) => $('t' + n));
 
-  // Picking from the list clears the text box, and typing clears the pick,
-  // so each slot is clearly one or the other.
-  selects.forEach((s, n) => s.addEventListener('change', () => { if (s.value) inputs[n].value = ''; saveDraft(); }));
-  inputs.forEach((i, n) => i.addEventListener('input', () => { if (i.value) selects[n].value = ''; saveDraft(); }));
+  // One record per slot: the text, and the id if it's an existing task.
+  const slots = PROMPTS.map((_, n) => ({ n, input: $('t' + n), list: $('lb' + n), picked: $('p' + n), id: null, path: '', options: [], active: -1 }));
+  let index = [];   // searchable outline, built from the export
+
+  function suggestions(slot) {
+    const q = slot.input.value.trim();
+    const onToday = new Set(state ? state.todayItems.map(t => t.id) : []);
+    const taken = new Set(slots.filter(o => o !== slot && o.id).map(o => o.id));
+    const skip = id => onToday.has(id) || taken.has(id);
+    if (!q) {
+      if (!state) return [];
+      const seen = new Set();
+      const diary = slot.n === 0 ? diaryToday().map(e => ({ id: null, diary: true, text: e.title + (e.allDay ? '' : ' ' + e.startTime), path: 'Diary · ' + whenText(e) })) : [];
+      return [...diary, ...[
+        ...state.earlier.map(t => ({ id: t.id, text: t.text, path: 'Open from earlier · ' + plural(t.daysOn) })),
+        ...state.inbox.map(t => ({ id: t.id, text: t.text, path: 'Inbox' }))
+      ].filter(t => !skip(t.id) && !seen.has(t.id) && seen.add(t.id))].slice(0, 12);
+    }
+    const found = searchIndex(index, q, 8).filter(r => !skip(r.id));
+    return [...found, { id: null, text: q, isNew: true }];
+  }
+
+  function openList(slot) {
+    slot.options = suggestions(slot);
+    slot.active = -1;
+    if (!slot.options.length) { closeList(slot); return; }
+    slot.list.innerHTML = slot.options.map((o, i) =>
+      '<li role="option" id="o' + slot.n + '-' + i + '" data-i="' + i + '" aria-selected="false"' + (o.isNew ? ' class="new"' : '') + '>' +
+        (o.isNew ? 'Add new: <strong>' + esc(o.text) + '</strong>' : esc(o.text)) +
+        (o.path ? '<span class="path">' + esc(o.path) + '</span>' : '') +
+      '</li>').join('');
+    slot.list.hidden = false;
+    slot.input.setAttribute('aria-expanded', 'true');
+  }
+  function closeList(slot) {
+    slot.list.hidden = true; slot.active = -1;
+    slot.input.setAttribute('aria-expanded', 'false');
+    slot.input.removeAttribute('aria-activedescendant');
+  }
+  function highlight(slot, i) {
+    slot.active = i;
+    [...slot.list.children].forEach((li, k) => li.setAttribute('aria-selected', String(k === i)));
+    const li = slot.list.children[i];
+    if (li) { slot.input.setAttribute('aria-activedescendant', li.id); li.scrollIntoView({ block: 'nearest' }); }
+  }
+  function choose(slot, i) {
+    const o = slot.options[i];
+    if (!o) return;
+    slot.input.value = o.text;
+    slot.id = o.isNew ? null : o.id;
+    slot.path = o.isNew ? '' : (o.path || '');
+    showPicked(slot);
+    closeList(slot);
+    saveDraft();
+  }
+  // Typing a task's exact name links it, so it isn't added twice. Only
+  // when exactly one open task has that name.
+  function linkExact(slot) {
+    const q = slot.input.value.trim().toLowerCase();
+    const hits = q ? index.filter(r => r.lower === q) : [];
+    slot.id = hits.length === 1 ? hits[0].id : null;
+    slot.path = hits.length === 1 ? hits[0].path : '';
+  }
+  function showPicked(slot) {
+    slot.picked.textContent = slot.id
+      ? 'Existing task' + (slot.path ? ' · ' + slot.path : '')
+      : (slot.input.value.trim() ? 'New task, goes to your Inbox' : '');
+  }
+
+  slots.forEach(slot => {
+    const { input, list } = slot;
+    input.addEventListener('input', () => { linkExact(slot); showPicked(slot); openList(slot); saveDraft(); });
+    input.addEventListener('focus', () => openList(slot));
+    input.addEventListener('blur', () => setTimeout(() => closeList(slot), 150));
+    input.addEventListener('keydown', e => {
+      const n = slot.options.length;
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (list.hidden) openList(slot); else highlight(slot, (slot.active + 1) % n); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (!list.hidden) highlight(slot, (slot.active - 1 + n) % n); }
+      else if (e.key === 'Enter' && !list.hidden && slot.active >= 0) { e.preventDefault(); choose(slot, slot.active); }
+      else if (e.key === 'Escape') { closeList(slot); }
+    });
+    // mousedown, not click, so it lands before the input's blur
+    list.addEventListener('mousedown', e => {
+      const li = e.target.closest('li[data-i]');
+      if (li) { e.preventDefault(); choose(slot, Number(li.dataset.i)); }
+    });
+  });
 
   function saveDraft() {
-    store.set('draft', JSON.stringify({ date: TODAY, text: inputs.map(i => i.value), pick: selects.map(s => s.value) }));
+    store.set('draft', JSON.stringify({ date: TODAY, slots: slots.map(o => ({ text: o.input.value, id: o.id, path: o.path })) }));
   }
   function loadDraft() {
     let d = null;
     try { d = JSON.parse(store.get('draft')); } catch (e) {}
-    if (!d || d.date !== TODAY) return;
-    inputs.forEach((i, n) => i.value = (d.text || [])[n] || '');
-    selects.forEach((s, n) => { const v = (d.pick || [])[n]; if (v && [...s.options].some(o => o.value === v)) s.value = v; });
-  }
-
-  function fillSelects() {
-    const group = (label, items) => items.length
-      ? '<optgroup label="' + esc(label) + '">' + items.map(t => '<option value="' + esc(t.id) + '">' + esc(t.text) + '</option>').join('') + '</optgroup>'
-      : '';
-    const html = '<option value="">Pick a task…</option>' +
-      group('Still open from earlier', state.earlier) + group('Inbox', state.inbox);
-    const empty = !state.earlier.length && !state.inbox.length;
-    selects.forEach(s => {
-      const keep = s.value;
-      s.innerHTML = empty ? '<option value="">Nothing open yet</option>' : html;
-      s.disabled = empty;
-      if ([...s.options].some(o => o.value === keep)) s.value = keep;
+    if (!d || d.date !== TODAY || !Array.isArray(d.slots)) return;
+    slots.forEach((o, n) => {
+      if (document.activeElement === o.input) return;   // don't fight typing
+      const v = d.slots[n] || {};
+      o.input.value = v.text || ''; o.id = v.id || null; o.path = v.path || '';
+      showPicked(o);
     });
+  }
+  function clearSlots() {
+    slots.forEach(o => { o.input.value = ''; o.id = null; o.path = ''; showPicked(o); closeList(o); });
+    store.del('draft');
   }
 
   $('addToday').onclick = async () => {
-    const textFor = id => { for (const t of [...state.earlier, ...state.inbox]) if (t.id === id) return t.text; return id; };
-    const entries = selects.map((s, n) => s.value
-      ? { id: s.value, text: textFor(s.value) }
-      : { text: inputs[n].value.trim() }).filter(e => e.id || e.text);
+    const entries = slots.map(o => o.id ? { id: o.id, text: o.input.value.trim() } : { text: o.input.value.trim() })
+      .filter(e => e.id || e.text);
     if (!entries.length) { $('formStatus').textContent = 'Pick or write at least one thing first.'; return; }
     busy($('addToday'), true);
     $('formStatus').textContent = 'Adding…';
     try {
       const r = await addToToday(api, TODAY, entries, state.todayItems.map(t => t.id));
-      inputs.forEach(i => i.value = ''); selects.forEach(s => s.value = ''); store.del('draft');
+      clearSlots();
       $('formStatus').textContent = (r.added.length ? 'Added: ' + r.added.join(', ') + '.' : '') +
         (r.skipped.length ? ' Already on today: ' + r.skipped.join(', ') + '.' : '');
       await load();
@@ -493,10 +780,7 @@ function start() {
       await load();   // something may have been added before the error
     } finally { busy($('addToday'), false); }
   };
-  $('clearForm').onclick = () => {
-    inputs.forEach(i => i.value = ''); selects.forEach(s => s.value = '');
-    store.del('draft'); $('formStatus').textContent = '';
-  };
+  $('clearForm').onclick = () => { clearSlots(); $('formStatus').textContent = ''; };
 
   // ---- Today list
   function itemHTML(t, where) {
@@ -523,24 +807,26 @@ function start() {
     if (long) $('slipNote').textContent = 'Something has been here two days or more. Options: make it smaller, ask someone for help, or do an online pomodoro with friends.';
     $('footer').textContent = 'Inbox: ' + state.inbox.length + ' open. Updated ' +
       new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '.';
-    fillSelects();
   }
 
   // Ticks write straight away; on failure the box goes back.
   document.addEventListener('change', async e => {
     const box = e.target;
-    if (!box.classList || !box.classList.contains('check')) return;
+    if (!box.classList || !box.classList.contains('check') || box.dataset.ui) return;
     const id = box.dataset.id, done = box.checked;
-    box.closest('.task').classList.toggle('done', done);
+    const row = box.closest('.task, .node');
+    row.classList.toggle('done', done);
     box.disabled = true;
     try {
       await (done ? api.complete(id) : api.uncomplete(id));
       for (const t of [...state.todayItems, ...state.earlier]) if (t.id === id) { t.done = done; t.slipping = !done && t.daysOn > 0; }
+      if (outline.nodes) for (const n of outline.nodes) if (n.id === id) n.completed = done;
       $('listStatus').textContent = '';
       render();
+      renderOutline();
     } catch (err) {
       box.checked = !done;
-      box.closest('.task').classList.toggle('done', !done);
+      row.classList.toggle('done', !done);
       $('listStatus').textContent = err.message;
     } finally { box.disabled = false; }
   });
@@ -559,6 +845,60 @@ function start() {
 
   function busy(btn, on) { btn.disabled = on; }
 
+  // ---- All of Workflowy. Loads on first open; the export is allowed
+  // once a minute, so Refresh only reloads it when that has passed.
+  const outline = { nodes: null, at: 0, open: new Set() };
+  $('showDone').checked = store.get('showDone') === '1';
+  $('showDone').addEventListener('change', () => { store.set('showDone', $('showDone').checked ? '1' : '0'); renderOutline(); });
+  $('allWf').addEventListener('toggle', () => { if ($('allWf').open) loadOutline(false); });
+  // Remember which folders are open across re-renders.
+  $('outline').addEventListener('toggle', e => {
+    const id = e.target.dataset && e.target.dataset.id;
+    if (!id) return;
+    if (e.target.open) outline.open.add(id); else outline.open.delete(id);
+  }, true);
+
+  async function loadOutline(force) {
+    if (outline.nodes && (!force || Date.now() - outline.at < 61000)) { renderOutline(); return; }
+    if (outline.loading) return outline.loading;
+    outline.loading = loadOutlineNow().finally(() => { outline.loading = null; });
+    return outline.loading;
+  }
+  async function loadOutlineNow() {
+    $('outlineStatus').textContent = outline.nodes ? '' : 'Loading your outline…';
+    try {
+      const [nodes, cal] = await Promise.all([api.exportAll(), api.node('calendar').catch(() => null)]);
+      outline.nodes = nodes;
+      outline.at = Date.now();
+      index = buildIndex(nodes, cal && cal.id);
+      $('outlineStatus').textContent = '';
+      renderOutline();
+    } catch (e) {
+      $('outlineStatus').textContent = /slow down/.test(e.message)
+        ? 'Workflowy only allows the full outline once a minute. Try again shortly.'
+        : e.message === 'Failed to fetch' ? "Couldn't reach Workflowy." : e.message;
+    }
+  }
+
+  function nodeHTML(n) {
+    const check = n.layout === 'todo'
+      ? '<input class="check" type="checkbox" aria-label="Done: ' + esc(n.text) + '" data-id="' + esc(n.targetId) + '"' + (n.done ? ' checked' : '') + '>'
+      : '';
+    const cls = 'node' + (n.done ? ' done' : '') + (/^h[123]$/.test(n.layout) ? ' heading' : '') + (n.children.length ? '' : ' leaf');
+    const label = esc(n.text || '(blank)') + (n.mirror ? ' <span class="mirror" title="Mirror">(mirror)</span>' : '');
+    if (!n.children.length) return '<li class="' + cls + '">' + check + '<span class="text">' + label + '</span></li>';
+    return '<li class="' + cls + '">' + check +
+      '<details data-id="' + esc(n.id) + '"' + (outline.open.has(n.id) ? ' open' : '') + '>' +
+      '<summary>' + label + ' <span class="count">' + n.children.length + '</span></summary>' +
+      '<ul>' + n.children.map(nodeHTML).join('') + '</ul></details></li>';
+  }
+
+  function renderOutline() {
+    if (!outline.nodes || !$('allWf').open) return;
+    const tree = buildTree(outline.nodes, $('showDone').checked);
+    $('outline').innerHTML = tree.length ? tree.map(nodeHTML).join('') : '<li class="empty">Nothing here yet.</li>';
+  }
+
   async function load() {
     busy($('refresh'), true);
     $('listStatus').textContent = state ? '' : 'Loading from Workflowy…';
@@ -573,7 +913,10 @@ function start() {
         : e.message;
     } finally { busy($('refresh'), false); }
   }
-  $('refresh').onclick = load;
+  // The outline feeds search too, so it loads with the page; Refresh
+  // reloads it when Workflowy's once-a-minute limit allows.
+  $('refresh').onclick = () => { load(); loadOutline(true); };
+  loadOutline(false);
   window.addEventListener('focus', () => { if (state) load(); });  // fresh when you come back to the tab
   load();
 }
