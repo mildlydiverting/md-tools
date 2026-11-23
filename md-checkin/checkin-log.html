@@ -1,7 +1,19 @@
 <!DOCTYPE html>
 <!--
-  Three Things — v5.3 (2026-11-23)
+  Three Things — v5.5 (2026-11-23)
   Changelog
+  v5.5: Header buttons that open sites in a new tab (Daybook by default;
+        headerLinks in config.js). The side panel stays available, but
+        sites that need a sign-in usually can't sign in inside it.
+  v5.4: Layout: Today and its plan on the left, Diary and All of
+        Workflowy on the right. Once today has three things, the plan
+        form gives way to a Quick note box (goes to the Workflowy Inbox);
+        "Change today's three" brings the form back. Diary shows today
+        and tomorrow; later days sit behind a show/hide. Links in events
+        are clickable, plus a Join link for video calls. Open Workflowy
+        sits beside the section heading. A side panel slides out from
+        the right with another site (Daybook by default; sidePanel in
+        config.js).
   v5.3: Diary is now your own list, day by day, in the page's style, from
         iCal feeds. cal_fetch.py reads the feeds (calendar-feeds.txt) and
         writes calendar-data.js, which this page loads. Today's events are
@@ -114,6 +126,7 @@
   :focus-visible { outline:var(--focus-ring); outline-offset:var(--focus-ring-offset); }
   .wrap { max-width:var(--wrapper-max); margin-inline:auto; }
   [hidden] { display:none !important; }
+  .visually-hidden { position:absolute !important; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
   /* =================================================================== HEADER */
   header { display:flex; align-items:flex-start; gap:var(--space-s); margin-block-end:var(--space-l); }
@@ -122,7 +135,7 @@
   .header-buttons { margin-inline-start:auto; display:flex; gap:var(--space-2xs); flex-wrap:wrap; justify-content:flex-end; }
 
   /* =================================================================== LAYOUT */
-  .panes { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:var(--space-xl); align-items:start; }
+  .panes { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:var(--space-xl); align-items:start; }
   @media (max-width: 54rem) { .panes { grid-template-columns:1fr; } }
   .pane-title { font-weight:700; font-size:var(--text-md); margin:0 0 var(--space-s); }
   .sub-title { font-weight:700; font-size:var(--text-base); margin:var(--space-l) 0 var(--space-2xs); }
@@ -176,6 +189,11 @@
   /* =================================================================== BUTTONS */
   button { font-family:inherit; font-weight:700; font-size:var(--text-sm); text-transform:uppercase; letter-spacing:0.05em; padding:var(--space-2xs) var(--space-s); cursor:pointer; border:2px solid var(--color-cta-bg); border-radius:var(--radius-m); background:var(--color-cta-bg); color:var(--color-cta-text); transition:opacity var(--transition); }
   button.secondary { background:transparent; color:var(--color-accent); border-color:var(--color-accent); }
+  /* A link that looks like a secondary button (it goes somewhere, so it's a link) */
+  a.button { display:inline-flex; align-items:center; gap:0.35em; font-weight:700; font-size:var(--text-sm); text-transform:uppercase; letter-spacing:0.05em; padding:var(--space-2xs) var(--space-s); border:2px solid var(--color-accent); border-radius:var(--radius-m); color:var(--color-accent); text-decoration:none; transition:opacity var(--transition); }
+  a.button:hover { opacity:0.85; color:var(--color-accent); }
+  a.button .arrow { font-weight:400; }
+  .header-links { display:contents; }
   button.quiet { background:transparent; border-color:transparent; color:var(--color-accent); text-transform:none; letter-spacing:0; font-weight:500; padding:var(--space-3xs) var(--space-2xs); text-decoration:underline; text-underline-offset:0.2em; }
   button:hover { opacity:0.85; }
   button:disabled { opacity:0.5; cursor:progress; }
@@ -217,8 +235,24 @@
   .inline-check { display:inline-flex; align-items:center; gap:var(--space-2xs); cursor:pointer; }
   .inline-check .check { --control-size:1.15rem; }
 
+  /* Section with a link beside its heading (outside the summary, so the
+     link never toggles the section) */
+  .section-wrap { position:relative; }
+  .section-link { position:absolute; inset-block-start:0; inset-inline-end:0; font-size:var(--text-sm); }
+
+  /* Quick note */
+  textarea { display:block; inline-size:100%; font-family:inherit; font-size:var(--text-base); line-height:1.5; padding:var(--space-2xs); border:var(--border); border-radius:var(--radius-m); background:var(--color-bg); color:var(--color-text); resize:vertical; margin-block-end:var(--space-2xs); }
+  textarea:hover { border-color:var(--color-text-muted); }
+  textarea::placeholder { color:var(--color-text-muted); }
+  .sub-title label { cursor:text; }
+
   /* Diary */
-  .diary { margin-block:0 var(--space-l); }
+  .later { margin-block-start:var(--space-s); }
+  .later > summary { color:var(--color-text-muted); }
+  .later > .days { margin-block-start:var(--space-s); }
+  .event a { overflow-wrap:anywhere; }
+  .event .join { font-size:var(--text-sm); font-weight:700; margin-inline-start:var(--space-2xs); white-space:nowrap; }
+  .diary { margin-block:0; }
   .days { margin:0; }
   .day + .day { margin-block-start:var(--space-s); }
   .day-name { font-weight:700; font-size:var(--text-base); margin:0 0 var(--space-3xs); }
@@ -251,6 +285,29 @@
   .node.heading > .text, .node.heading > details > summary { font-weight:700; }
   .node .count { color:var(--color-text-muted); font-size:var(--text-sm); }
   .node .mirror { color:var(--color-text-muted); font-size:var(--text-sm); }
+
+  /* =================================================================== SIDE PANEL
+     Slides over from the right. On wide screens the page makes room so
+     both sit side by side. */
+  :root { --side-w: min(40rem, 92vw); }
+  .side {
+    position:fixed; z-index:20; inset-block:0; inset-inline-end:0; inline-size:var(--side-w);
+    display:flex; flex-direction:column;
+    background:var(--color-bg); border-inline-start:var(--border);
+    box-shadow:-8px 0 24px rgba(0,0,0,0.12);
+    transform:translateX(100%); visibility:hidden;
+    transition:transform 250ms ease, visibility 0s linear 250ms;
+  }
+  .side.open { transform:none; visibility:visible; transition:transform 250ms ease; }
+  .side-bar { display:flex; align-items:center; gap:var(--space-s); padding:var(--space-2xs) var(--space-s); border-block-end:var(--border); font-size:var(--text-sm); }
+  .side-bar #sideClose { margin-inline-start:auto; }
+  .side-body { flex:1; min-block-size:0; }
+  .side-body iframe { display:block; inline-size:100%; block-size:100%; border:0; background:#fff; }
+  @media (min-width: 84rem) {
+    body { transition:padding 250ms ease; }
+    body.side-open { padding-inline-end:calc(var(--side-w) + var(--space-m)); }
+  }
+  @media (prefers-reduced-motion: reduce) { .side, .side.open, body { transition:none; } }
 </style>
 </head>
 <body>
@@ -262,6 +319,8 @@
     </div>
     <div class="header-buttons">
       <button class="secondary" type="button" id="refresh">Refresh</button>
+      <span class="header-links" id="headerLinks"></span>
+      <button class="secondary" type="button" id="sideToggle" aria-expanded="false" aria-controls="side" hidden>Daybook</button>
       <button class="secondary" type="button" id="themeToggle" aria-pressed="false">Dark mode</button>
     </div>
   </header>
@@ -269,28 +328,34 @@
   <div class="note" id="setup" hidden></div>
 
   <div class="panes" id="panes">
-    <!-- LEFT: plan today -->
-    <section aria-labelledby="planTitle">
-      <details class="section diary" id="diary" open>
-        <summary>Diary</summary>
-        <div class="section-body" id="diaryBody"></div>
-      </details>
-      <h2 class="pane-title" id="planTitle">Plan today</h2>
-      <div id="form"></div>
-      <div class="buttons">
-        <button type="button" id="addToday">Add to today</button>
-        <button class="secondary" type="button" id="clearForm">Clear</button>
-      </div>
-      <div class="status" id="formStatus" aria-live="polite"></div>
-      <p class="muted">New things go to your Workflowy Inbox, then appear on today's page. Add a tag such as #high to the text if you want one.</p>
-    </section>
-
-    <!-- RIGHT: today, live -->
+    <!-- LEFT: today, planning, notes -->
     <section aria-labelledby="todayTitle">
       <h2 class="pane-title" id="todayTitle">Today</h2>
       <ul class="tasks" id="todayList"></ul>
       <div class="status" id="listStatus" aria-live="polite"></div>
       <div class="note" id="slipNote" hidden></div>
+
+      <div id="planBlock">
+        <h3 class="sub-title" id="planTitle">Plan today</h3>
+        <div id="form"></div>
+        <div class="buttons">
+          <button type="button" id="addToday">Add to today</button>
+          <button class="secondary" type="button" id="clearForm">Clear</button>
+          <button class="quiet" type="button" id="doneEditing" hidden>Done</button>
+        </div>
+        <div class="status" id="formStatus" aria-live="polite"></div>
+        <p class="muted">New things go to your Workflowy Inbox, then appear on today's page. Add a tag such as #high to the text if you want one.</p>
+      </div>
+
+      <div id="noteBlock" hidden>
+        <h3 class="sub-title"><label for="noteText">Quick note</label></h3>
+        <textarea id="noteText" rows="3" placeholder="Anything on your mind. The first line becomes the item; the rest its note."></textarea>
+        <div class="buttons">
+          <button type="button" id="addNote">Add to Inbox</button>
+          <button class="quiet" type="button" id="changeToday">Change today's three</button>
+        </div>
+        <div class="status" id="noteStatus" aria-live="polite"></div>
+      </div>
 
       <div id="earlierBlock" hidden>
         <h3 class="sub-title">Still open from earlier days</h3>
@@ -298,21 +363,41 @@
       </div>
 
       <p class="muted" id="footer"></p>
+    </section>
 
-      <details class="section" id="allWf">
-        <summary>All of Workflowy</summary>
-        <div class="section-body">
-          <div class="section-tools">
-            <a href="https://workflowy.com/" target="_blank" rel="noopener">Open Workflowy</a>
-            <label class="inline-check"><input class="check" type="checkbox" id="showDone" data-ui="1"> Show completed</label>
-          </div>
-          <div class="status" id="outlineStatus" aria-live="polite"></div>
-          <ul class="outline" id="outline"></ul>
-        </div>
+    <!-- RIGHT: diary, whole outline -->
+    <section aria-label="Diary and Workflowy">
+      <details class="section diary" id="diary" open>
+        <summary>Diary</summary>
+        <div class="section-body" id="diaryBody"></div>
       </details>
+
+      <div class="section-wrap">
+        <details class="section" id="allWf">
+          <summary>All of Workflowy</summary>
+          <div class="section-body">
+            <div class="section-tools">
+              <label class="inline-check"><input class="check" type="checkbox" id="showDone" data-ui="1"> Show completed</label>
+            </div>
+            <div class="status" id="outlineStatus" aria-live="polite"></div>
+            <ul class="outline" id="outline"></ul>
+          </div>
+        </details>
+        <a class="section-link" href="https://workflowy.com/" target="_blank" rel="noopener">Open Workflowy</a>
+      </div>
     </section>
   </div>
 </div>
+
+<!-- Side panel: another site, sliding in from the right -->
+<aside class="side" id="side" aria-label="Side panel" aria-hidden="true">
+  <div class="side-bar">
+    <strong id="sideTitle"></strong>
+    <a id="sideLink" target="_blank" rel="noopener">Open in new tab</a>
+    <button class="quiet" type="button" id="sideClose">Close</button>
+  </div>
+  <div class="side-body" id="sideBody"></div>
+</aside>
 
 <script src="config.js"></script>
 <script src="calendar-data.js" onerror="window.CHECKIN_CALENDAR_MISSING = true"></script>
@@ -575,6 +660,19 @@ function whenText(e) {
   if (e.endsAfter) return 'from ' + e.startTime;
   return e.startTime + (e.endTime ? '–' + e.endTime : '');
 }
+// Web links in event text become links. Shown as the site name, so a
+// long video-call address doesn't swamp the line.
+function linkify(text) {
+  return esc(text).replace(/https?:\/\/[^\s<]+/g, raw => {
+    const url = raw.replace(/[.,;:)\]]+$/, ''), rest = raw.slice(url.length);
+    let host = url;
+    try { host = new URL(url.replace(/&amp;/g, '&')).hostname.replace(/^www\./, ''); } catch (e) {}
+    return '<a href="' + url + '" target="_blank" rel="noopener">' + esc(host) + '</a>' + rest;
+  });
+}
+function linkLabel(url) {
+  return /meet\.google|zoom\.us|teams\.microsoft|whereby|jit\.si/.test(url) ? 'Join call' : 'Link';
+}
 (function diary() {
   const body = $('diaryBody');
   if (store.get('diaryOpen') === '0') $('diary').open = false;
@@ -595,19 +693,28 @@ function whenText(e) {
   function draw() {
     const now = Date.now();
     const days = CAL.days.filter(d => d.date >= TODAY);
-    body.innerHTML = '<div class="days">' + days.map(d =>
+    const soon = days.slice(0, 2), later = days.slice(2);
+    const laterCount = later.reduce((n, d) => n + d.events.length, 0);
+    const dayHTML = d =>
       '<section class="day" aria-label="' + esc(d.date) + '"><h3 class="day-name">' + dayLabel(d.date) + '</h3>' +
       (d.events.length ? '<ul class="events">' + d.events.map(e => {
         const past = d.date === TODAY && !e.allDay && new Date(e.end).getTime() <= now;
         const live = d.date === TODAY && !e.allDay && new Date(e.start).getTime() <= now && new Date(e.end).getTime() > now;
         return '<li class="event' + (past ? ' past' : '') + (live ? ' now' : '') + '">' +
           '<span class="when">' + esc(whenText(e)) + '</span>' +
-          '<span class="what"><span class="title">' + esc(e.title) + '</span>' +
-            (e.location ? '<span class="where">' + esc(e.location) + '</span>' : '') +
+          '<span class="what"><span class="title">' + linkify(e.title) + '</span>' +
+            (e.link && !(e.title + e.location).includes(e.link) ? '<a class="join" href="' + esc(e.link) + '" target="_blank" rel="noopener">' + linkLabel(e.link) + '</a>' : '') +
+            (e.location ? '<span class="where">' + linkify(e.location) + '</span>' : '') +
             (calendars.size > 1 && e.calendar ? '<span class="where">' + esc(e.calendar) + '</span>' : '') +
           '</span></li>';
       }).join('') + '</ul>' : '<p class="no-events">Nothing in the diary.</p>') +
-      '</section>').join('') + '</div>';
+      '</section>';
+    const laterOpen = store.get('laterOpen') === '1';
+    body.innerHTML = '<div class="days">' + soon.map(dayHTML).join('') + '</div>' +
+      (later.length ? '<details class="later" id="later"' + (laterOpen ? ' open' : '') + '><summary>Later this week · ' +
+        laterCount + ' event' + (laterCount === 1 ? '' : 's') + '</summary><div class="days">' + later.map(dayHTML).join('') + '</div></details>' : '');
+    const lt = $('later');
+    if (lt) lt.addEventListener('toggle', () => store.set('laterOpen', lt.open ? '1' : '0'));
     const made = new Date(CAL.generated);
     const hours = (now - made.getTime()) / 3600000;
     let foot = 'Updated ' + made.toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + '.';
@@ -619,10 +726,51 @@ function whenText(e) {
   setInterval(draw, 5 * 60000);   // keeps "now" and past events right through the day
 })();
 
+// ---- Header links: buttons that open a site in a new tab.
+(function headerLinks() {
+  const links = CONFIG.headerLinks === false ? []
+    : (Array.isArray(CONFIG.headerLinks) ? CONFIG.headerLinks : [{ title: 'Daybook', url: 'https://daybook.ing/' }]);
+  $('headerLinks').innerHTML = links.filter(l => l && l.url).map(l =>
+    '<a class="button" href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.title || l.url) +
+    ' <span class="arrow" aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a>').join('');
+})();
+
+// ---- Side panel. Loads the site on first open. Some sites refuse to
+// be shown inside another page; then the panel stays blank or shows the
+// browser's refusal, and "Open in new tab" still works.
+(function side() {
+  const cfg = CONFIG.sidePanel === false ? null
+    : Object.assign({ title: 'Daybook', url: 'https://daybook.ing/' }, CONFIG.sidePanel || {});
+  if (!cfg || !cfg.url) return;
+  const panel = $('side'), btn = $('sideToggle');
+  btn.textContent = cfg.title; btn.hidden = false;
+  $('sideTitle').textContent = cfg.title;
+  $('sideLink').href = cfg.url;
+  function setOpen(open) {
+    if (open && !$('sideBody').firstChild) {
+      const f = document.createElement('iframe');
+      f.src = cfg.url; f.title = cfg.title;
+      f.setAttribute('allow', 'clipboard-read; clipboard-write');
+      $('sideBody').appendChild(f);
+    }
+    panel.classList.toggle('open', open);
+    panel.setAttribute('aria-hidden', String(!open));
+    document.body.classList.toggle('side-open', open);
+    btn.setAttribute('aria-expanded', String(open));
+    store.set('sideOpen', open ? '1' : '0');
+    if (open) $('sideClose').focus({ preventScroll: true });
+  }
+  btn.onclick = () => setOpen(!panel.classList.contains('open'));
+  $('sideClose').onclick = () => { setOpen(false); btn.focus(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && panel.classList.contains('open') && !e.target.closest('.combo')) { setOpen(false); btn.focus(); } });
+  if (store.get('sideOpen') === '1') setOpen(true);
+})();
+
 // ---- No key: explain, stop.
 if (!KEY) {
   $('setup').hidden = false;
-  $('panes').hidden = true;
+  $('panes').querySelector('section').hidden = true;
+  $('allWf').parentNode.hidden = true;
   $('refresh').hidden = true;
   $('setup').innerHTML = '<strong>Add your Workflowy key to start.</strong><br>' +
     '1. In Terminal: <code>security find-generic-password -s WORKFLOWY_API_KEY -w | pbcopy</code><br>' +
@@ -772,6 +920,7 @@ function start() {
     try {
       const r = await addToToday(api, TODAY, entries, state.todayItems.map(t => t.id));
       clearSlots();
+      editing = false;   // back to the quick note once three are set
       $('formStatus').textContent = (r.added.length ? 'Added: ' + r.added.join(', ') + '.' : '') +
         (r.skipped.length ? ' Already on today: ' + r.skipped.join(', ') + '.' : '');
       await load();
@@ -796,7 +945,39 @@ function start() {
     '</li>';
   }
 
+  // Once today has three things the form steps aside for a quick note
+  // box. "Change today's three" brings the form back until Done.
+  let editing = false;
+  function showPlanOrNote() {
+    const planned = state && state.todayItems.length >= 3;
+    $('planBlock').hidden = planned && !editing;
+    $('noteBlock').hidden = !planned || editing;
+    $('doneEditing').hidden = !(planned && editing);
+  }
+  $('changeToday').onclick = () => { editing = true; showPlanOrNote(); slots[0].input.focus(); };
+  $('doneEditing').onclick = () => { editing = false; showPlanOrNote(); $('noteText').focus(); };
+
+  async function addNote() {
+    const raw = $('noteText').value.trim();
+    if (!raw) { $('noteStatus').textContent = 'Write something first.'; return; }
+    const [first, ...rest] = raw.split('\n');
+    busy($('addNote'), true);
+    try {
+      await api.create(Object.assign({ parent_id: 'inbox', name: first.trim(), position: 'bottom' },
+        rest.join('\n').trim() ? { note: rest.join('\n').trim() } : {}));
+      $('noteText').value = ''; store.del('note');
+      $('noteStatus').textContent = 'Added to your Inbox.';
+      load();
+    } catch (e) { $('noteStatus').textContent = e.message; }
+    finally { busy($('addNote'), false); }
+  }
+  $('addNote').onclick = addNote;
+  $('noteText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); addNote(); } });
+  $('noteText').value = store.get('note') || '';
+  $('noteText').addEventListener('input', () => { store.set('note', $('noteText').value); $('noteStatus').textContent = ''; });
+
   function render() {
+    showPlanOrNote();
     $('todayList').innerHTML = state.todayItems.length
       ? state.todayItems.map(t => itemHTML(t, 'today')).join('')
       : '<li class="empty">Nothing on today yet.</li>';

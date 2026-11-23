@@ -31,6 +31,8 @@ FEED = "\r\n".join([
     # UTC timed event, folded long title
     "BEGIN:VEVENT", "UID:call",
     "DTSTART:20261123T153000Z", "DURATION:PT45M",
+    "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
+    "DESCRIPTION:Agenda: https://example.com/doc. Notes after.",
     "SUMMARY:Call with Jo about the very long and wonderfully detailed spr",
     " ing booking",
     "END:VEVENT",
@@ -38,6 +40,7 @@ FEED = "\r\n".join([
     "BEGIN:VEVENT", "UID:fair",
     "DTSTART;VALUE=DATE:20261124", "DTEND;VALUE=DATE:20261127",
     "SUMMARY:Print fair",
+    "DESCRIPTION:Details at https://fair.example.org/2026.",
     "END:VEVENT",
     # Cancelled
     "BEGIN:VEVENT", "UID:gone", "STATUS:CANCELLED",
@@ -93,6 +96,15 @@ class Tests(unittest.TestCase):
         call = next(e for e in ev if e["title"].startswith("Call"))
         self.assertTrue(call["title"].endswith("spring booking"), "folded line joined")
         self.assertEqual((call["startTime"], call["endTime"]), ("15:30", "16:15"), "UTC to London, DURATION")
+
+    def test_links(self):
+        d = build()
+        call = next(e for e in day(d, "2026-11-23") if e["title"].startswith("Call"))
+        self.assertEqual(call["link"], "https://meet.google.com/abc-defg-hij", "video call wins")
+        fair = day(d, "2026-11-24")[0]
+        self.assertEqual(fair["link"], "https://fair.example.org/2026", "trailing full stop trimmed")
+        cls = next(e for e in day(d, "2026-11-23") if e["title"].startswith("Life"))
+        self.assertEqual(cls["link"], "")
 
     def test_all_day(self):
         d = build()

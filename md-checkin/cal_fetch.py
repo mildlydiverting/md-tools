@@ -28,6 +28,8 @@ What it handles
   lines and escaped text. An event shows on every day it overlaps.
 
 Changelog
+  v1.1 (2026-11-23): Each event carries one "link": a video call, the
+                     event URL, or the first link in its description.
   v1.0 (2026-11-23): First version.
 """
 
@@ -48,7 +50,7 @@ except ImportError:
              "Install it with:  python3 -m pip install --user python-dateutil\n"
              "or run it with:   uv run cal_fetch.py")
 
-VERSION = "1.0"
+VERSION = "1.1"
 HERE = Path(__file__).resolve().parent
 FEEDS_FILE = HERE / "calendar-feeds.txt"
 OUT_FILE = HERE / "calendar-data.js"
@@ -230,14 +232,30 @@ def occurrences(events, cal_name, win_start, win_end, home):
 
         summary = unescape(first(ev, "SUMMARY", ({}, ""))[1]) or "(no title)"
         location = unescape(first(ev, "LOCATION", ({}, ""))[1])
+        link = event_link(ev)
         for s in starts:
             e = s + length
             # Overlap test; a zero-length event counts at its start.
             if s < win_end and (e > win_start or (e == s and s >= win_start)):
                 out.append({"uid": uid, "start": s, "end": e, "allDay": all_day,
-                            "title": summary, "location": location,
+                            "title": summary, "location": location, "link": link,
                             "calendar": cal_name or ""})
     return out
+
+
+URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
+
+def event_link(ev):
+    """The one link worth a click: a video call if there is one, else the
+    event's URL, else the first web link in its description."""
+    for name in ("X-GOOGLE-CONFERENCE", "URL"):
+        v = first(ev, name)
+        if v and URL_RE.match(v[1].strip()):
+            return v[1].strip()
+    desc = unescape(first(ev, "DESCRIPTION", ({}, ""))[1])
+    m = URL_RE.search(desc)
+    return m.group(0).rstrip(".,;:)]") if m else ""
 
 
 def by_day(occs, today, days, home):
@@ -266,6 +284,7 @@ def by_day(occs, today, days, home):
                 "startsBefore": s < d0,           # carried over from an earlier day
                 "endsAfter": e > d1,
                 "location": o["location"],
+                "link": o["link"],
                 "calendar": o["calendar"],
             })
         evs.sort(key=lambda x: (not x["allDay"], x["start"], x["title"].lower()))
