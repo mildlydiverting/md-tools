@@ -5,6 +5,10 @@ description: Plan Kim's day as three things (fixed in the diary, will feel worse
 
 <!--
 Changelog
+v2.2 (2026-11-24): Reads the diary from calendar-data.js (written by
+  cal_fetch.py from Kim's iCal feeds) for the "fixed in the diary"
+  question. Loose thoughts go to the Inbox as notes. Mentions what the
+  page (v5.5) can do, so Kim can choose.
 v2.1 (2026-11-21): The page (checkin-log.html v5) reads and ticks live, so
   no fetch step. Kim can do everything on the page; the skill is for
   talking it through.
@@ -48,6 +52,8 @@ script: ~/Development/md-tools-pkim/md-checkin/wf_checkin.py
 | See today and slips | `wf_checkin.py show` |
 | New task, onto today | `wf_checkin.py add "Text" --today` |
 | New task, Inbox only | `wf_checkin.py add "Text"` |
+| Today's diary | read `calendar-data.js` (see below) |
+| Refresh the diary | `python3 cal_fetch.py` |
 | Existing task onto today | `wf_checkin.py mirror ID` |
 | Mark done | `wf_checkin.py complete ID` |
 | Take off today | `wf_checkin.py unmirror MIRROR_ID` |
@@ -60,6 +66,14 @@ Where to run it, in order:
 3. Otherwise, use the paste fallback below.
 
 Never guess an id. Take ids from `show` output.
+
+### The diary
+
+`cal_fetch.py` writes `calendar-data.js` in the same folder: `window.CHECKIN_CALENDAR = {generated, days: [{date, events: [{title, startTime, endTime, allDay, location, link}]}]}`. Read today's entry for the first question. If `generated` is more than a few hours old, say so in one line and suggest `python3 cal_fetch.py`. Never read or repeat `calendar-feeds.txt`: its links are secret.
+
+### The page
+
+`checkin-log.html` does most of this by itself: tick done, take off today, search the whole outline to add, a quick note box once three are set, the diary. If Kim would rather click than talk, point her there. The skill is for talking it through.
 
 ## The three questions
 
@@ -77,7 +91,7 @@ Other tags (`#high`, `#urgent`) only if Kim types them herself.
 2. List yesterday's undone items. Ask for each: carry on, put back, or drop. Never decide for her.
    - Carry on → `mirror ID` onto today.
    - Put back or drop → nothing to do; it stays where it lives.
-3. Suggest three things, one for each question, from the diary, `#high` / `#urgent` items and the Inbox. Short reasons. Kim approves or changes.
+3. Suggest three things, one for each question: the first from today's diary (see above), the others from `#high` / `#urgent` items and the Inbox. Short reasons. Kim approves or changes.
 4. Say which items have slipped, in plain words: "Reply to Jo has been on your three things for 3 days." Calm and factual. No guilt.
 5. For anything that has slipped two or more days, offer one or two gentle options (not all, not every day):
    - make it smaller (the first five minutes only)
@@ -87,7 +101,7 @@ Other tags (`#high`, `#urgent`) only if Kim types them herself.
 
 ## End of session
 
-Short. Run `show`. Ask which items got done; `complete` each one. Ask if anything should carry to tomorrow; tomorrow's check-in mirrors it then, so nothing to do now. Offer to capture loose tasks to the Inbox with `add`. Show the commands, wait for a yes, run them.
+Short. Run `show`. Ask which items got done; `complete` each one. Ask if anything should carry to tomorrow; tomorrow's check-in mirrors it then, so nothing to do now. Offer to capture loose tasks or thoughts to the Inbox with `add` (or the page's Quick note). Show the commands, wait for a yes, run them.
 
 ## Writing rules
 
