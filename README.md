@@ -57,7 +57,7 @@ Small tools for collecting, describing, tidying and finding reference material: 
 
 | Tool | What it does | State | Next / known issues |
 |---|---|---|---|
-| [colour-palette-tools](colour-palette-tools/) | Sorts, groups and draws colour palettes | 🟢 Working | Two versions of `palette_sort`; choose one (`palette_report.py` uses the first) |
+| colour-palette-tools | Sorts, groups and draws colour palettes | 📦 Moved | Now in the private `art-colour-experiments` repo; older history stays here |
 | [md-chat-index](md-chat-index/) | Builds a chat index and project summary for a Claude project | 🟢 Working | Used for the 4 November 2026 run |
 | [md-eagle-metadata](md-eagle-metadata/) | Eagle plugin | 🟡 Stub | Only shows the plugin's own details |
 | [md-eagle-safari](md-eagle-safari/) | Copy of the Eagle for Safari app, kept to study how it works | 📁 Reference | Third-party code, not ours. Local only, ignored by git |
