@@ -7,14 +7,18 @@ Saves each image alongside a JSON metadata file with full citation fields.
 
 Usage:
     python flickr_download.py           # Normal run — skips already-downloaded images
-    python flickr_download.py --reset   # Clears manifest and re-downloads everything
+    python flickr_download.py --reset   # Re-downloads everything
+    python flickr_download.py --dry-run # Shows what would change
+
+Output:
+    flickr_downloads/_manifest.json, favourites/, galleries/<gallery-name>/
 
 Requirements:
     pip install flickrapi requests
 
 Setup:
     1. Get a Flickr API key at https://www.flickr.com/services/apps/create/
-    2. Fill in API_KEY and API_SECRET below
+    2. Copy example.env to .env and fill in FLICKR_API_KEY and FLICKR_API_SECRET
     3. On first run, you'll be asked to authorise via a browser URL
 
 API methods used:
@@ -27,22 +31,28 @@ API methods used:
 """
 
 import os
+import re
+import shutil
+import sys
 import json
 import time
 import argparse
 import datetime
 import requests
 import flickrapi
+from dotenv import load_dotenv
+from flickr_throttle import polite
+from flickr_manifest import (OUTPUT_DIR, MANIFEST, read_json, write_json,
+                             load_manifest, save_manifest, record_details)
 
 # ─── CONFIG ──────────────────────────────────────────────────────────────────
 
-API_KEY    = "YOUR_API_KEY"
-API_SECRET = "YOUR_API_SECRET"
+load_dotenv()
 
-OUTPUT_DIR = "./flickr_downloads"
-MANIFEST   = os.path.join(OUTPUT_DIR, "_manifest.json")
+API_KEY    = os.getenv("FLICKR_API_KEY", "")
+API_SECRET = os.getenv("FLICKR_API_SECRET", "")
 
-RATE_DELAY = 0.5  # seconds between API calls
+
 
 # Image size preference, largest first, capped at ~3K (3072px on longest side).
 SIZE_PREFERENCE = [
@@ -104,6 +114,8 @@ MEDIUM_HINTS = {
 # ─── AUTHENTICATION ───────────────────────────────────────────────────────────
 
 def get_flickr():
+    if not API_KEY or not API_SECRET:
+        sys.exit("Error: FLICKR_API_KEY and FLICKR_API_SECRET must be set in .env")
     flickr = flickrapi.FlickrAPI(API_KEY, API_SECRET, format='parsed-json')
     if not flickr.token_valid(perms='read'):
         flickr.get_request_token(oauth_callback='oob')
@@ -116,17 +128,6 @@ def get_flickr():
 
 # ─── MANIFEST ────────────────────────────────────────────────────────────────
 
-def load_manifest():
-    if os.path.exists(MANIFEST):
-        with open(MANIFEST) as f:
-            return json.load(f)
-    return {}
-
-def save_manifest(manifest):
-    with open(MANIFEST, 'w') as f:
-        json.dump(manifest, f, indent=2)
-
-
 # ─── FETCH FAVOURITES ────────────────────────────────────────────────────────
 
 def get_favourites(flickr):
@@ -134,7 +135,7 @@ def get_favourites(flickr):
     photos = []
     page = 1
     while True:
-        resp = flickr.favorites.getList(
+        resp = polite(flickr.favorites.getList, 
             per_page=500, page=page,
             extras='owner_name,title,description,tags,date_faved'
         )
@@ -145,7 +146,6 @@ def get_favourites(flickr):
         if page >= total_pages:
             break
         page += 1
-        time.sleep(RATE_DELAY)
     print(f"  Total favourites: {len(photos)}\n")
     return {p['id']: p for p in photos}
 
@@ -157,14 +157,13 @@ def get_galleries(flickr, user_id):
     galleries = []
     page = 1
     while True:
-        resp = flickr.galleries.getList(user_id=user_id, per_page=500, page=page)
+        resp = polite(flickr.galleries.getList, user_id=user_id, per_page=500, page=page)
         batch = resp['galleries']['gallery']
         galleries.extend(batch)
         total_pages = int(resp['galleries']['pages'])
         if page >= total_pages:
             break
         page += 1
-        time.sleep(RATE_DELAY)
     print(f"  Total galleries: {len(galleries)}\n")
     return galleries
 
@@ -172,7 +171,7 @@ def get_gallery_photos(flickr, gallery):
     photos = []
     page = 1
     while True:
-        resp = flickr.galleries.getPhotos(
+        resp = polite(flickr.galleries.getPhotos, 
             gallery_id=gallery['id'], per_page=500, page=page,
             extras='owner_name,title,description,tags'
         )
@@ -182,7 +181,6 @@ def get_gallery_photos(flickr, gallery):
         if page >= total_pages:
             break
         page += 1
-        time.sleep(RATE_DELAY)
     return photos
 
 
@@ -200,18 +198,19 @@ def build_index(flickr, user_id):
         title = gallery.get('title', {}).get('_content', gallery['id'])
         print(f"  Fetching gallery: {title}")
         gphotos = get_gallery_photos(flickr, gallery)
+        print(f"    {len(gphotos)} fetched (Flickr lists {gallery.get('count_photos', '?')})")
         for photo in gphotos:
             pid = photo['id']
             occurrence = {
                 'type':          'gallery',
                 'gallery_id':    gallery['id'],
                 'gallery_title': title,
+                'gallery_url':   gallery.get('url', ''),
             }
             if pid in index:
                 index[pid]['occurrences'].append(occurrence)
             else:
                 index[pid] = {'photo': photo, 'occurrences': [occurrence]}
-        time.sleep(RATE_DELAY)
 
     print(f"\nTotal unique photos: {len(index)}\n")
     return index
@@ -225,7 +224,7 @@ def get_photo_info(flickr, photo_id):
     One API call per photo.
     """
     try:
-        resp = flickr.photos.getInfo(photo_id=photo_id)
+        resp = polite(flickr.photos.getInfo, photo_id=photo_id)
         return resp.get('photo')
     except Exception as e:
         print(f"    Could not fetch info for {photo_id}: {e}")
@@ -234,24 +233,21 @@ def get_photo_info(flickr, photo_id):
 
 # ─── IMAGE SIZE SELECTION ─────────────────────────────────────────────────────
 
-def get_best_size_url(flickr, photo_id):
+def get_size_urls(flickr, photo_id):
     """
-    flickr.photos.getSizes — returns all available sizes.
-    We try each preferred size in order; fall through if unavailable
-    (e.g. owner has restricted downloads).
+    flickr.photos.getSizes — (url, label) pairs, best first.
+    Flickr sometimes lists a size whose file is missing, so we keep the others.
     """
     try:
-        resp = flickr.photos.getSizes(photo_id=photo_id)
+        resp = polite(flickr.photos.getSizes, photo_id=photo_id)
         available = {s['label']: s['source'] for s in resp['sizes']['size']}
-        for label in SIZE_PREFERENCE:
-            if label in available:
-                return available[label], label
-        for s in resp['sizes']['size']:
-            if s['label'].lower() != 'original':
-                return s['source'], s['label']
+        labels = [l for l in SIZE_PREFERENCE if l in available]
+        if not labels:
+            labels = [l for l in reversed(list(available)) if l.lower() != 'original']
+        return [(available[l], l) for l in labels]
     except Exception as e:
         print(f"    Could not retrieve sizes for {photo_id}: {e}")
-    return None, None
+        return []
 
 
 # ─── LOCATION ────────────────────────────────────────────────────────────────
@@ -344,22 +340,26 @@ def process_photo(flickr, photo_id, entry, output_dir, manifest):
         return
 
     # Extended info — flickr.photos.getInfo
-    time.sleep(RATE_DELAY)
     info = get_photo_info(flickr, photo_id)
+    if not info:
+        # Don't save a photo with a guessed licence; the next run will retry it
+        print(f"  [error] No details for {photo_id}, skipped — {title}")
+        return
 
-    # Best available size — flickr.photos.getSizes
-    time.sleep(RATE_DELAY)
-    src_url, size_label = get_best_size_url(flickr, photo_id)
-
-    if not src_url:
+    # Available sizes — flickr.photos.getSizes
+    sizes = get_size_urls(flickr, photo_id)
+    if not sizes:
         print(f"  [error] No downloadable URL for {photo_id} — {title}")
         return
 
-    try:
-        download_image(src_url, img_path)
-    except Exception as e:
-        print(f"  [error] Download failed for {photo_id} ({title}): {e}")
-        return
+    for src_url, size_label in sizes:
+        try:
+            polite(download_image, src_url, img_path)
+            break
+        except Exception as e:
+            if '404 Client Error' not in str(e) or src_url == sizes[-1][0]:
+                print(f"  [error] Download failed for {photo_id} ({title}): {e}")
+                return
 
     # ── Dates ──────────────────────────────────────────────────────────────
 
@@ -516,6 +516,255 @@ def process_photo(flickr, photo_id, entry, output_dir, manifest):
     print(f"  [done]  {title} ({size_label})")
 
 
+# ─── FOLDER LAYOUT ───────────────────────────────────────────────────────────
+#
+#   flickr_downloads/
+#     _manifest.json            every photo: where its files are, where it came from
+#     favourites/               one .jpg + .json per favourite
+#     galleries/<gallery-name>/ one .jpg + .json per photo, + _gallery_manifest.json
+#
+# _manifest.json is the permanent record. A photo listed there is not downloaded
+# again, even if its files have since been moved or deleted (--reset overrides).
+# A photo needed in a second folder is copied locally, if it is still here.
+
+FAVOURITES_DIR = "favourites"
+GALLERIES_DIR  = "galleries"
+IMAGE_EXTS     = {".jpg", ".jpeg", ".png", ".gif"}
+
+
+def scan_folder(folder):
+    """{photo_id: image filename} for every complete image + sidecar pair."""
+    found = {}
+    path = os.path.join(OUTPUT_DIR, folder)
+    if not os.path.isdir(path):
+        return found
+    for name in sorted(os.listdir(path)):
+        stem, ext = os.path.splitext(name)
+        pid = stem.split('_')[0]
+        if ext.lower() in IMAGE_EXTS and pid.isdigit():
+            if read_json(os.path.join(path, stem + ".json")) is not None:
+                found[pid] = name
+    return found
+
+
+def short_id(gallery_id):
+    """'12345-72157700000000000' and '72157700000000000' are the same gallery."""
+    return str(gallery_id).split('-')[-1]
+
+
+def slugify(text, max_len=60):
+    """Same folder naming as flickr_gallery_download.py."""
+    text = re.sub(r'[^\w\s-]', '', text.lower().strip())
+    return re.sub(r'[\s_-]+', '-', text).strip('-')[:max_len]
+
+
+def existing_gallery_folders():
+    """{gallery_id: folder} read from the sidecars already on disk."""
+    mapping = {}
+    root = os.path.join(OUTPUT_DIR, GALLERIES_DIR)
+    if not os.path.isdir(root):
+        return mapping
+    for name in sorted(os.listdir(root)):
+        folder = os.path.join(GALLERIES_DIR, name)
+        for filename in scan_folder(folder).values():
+            sidecar = os.path.join(OUTPUT_DIR, folder, os.path.splitext(filename)[0] + ".json")
+            gallery = (read_json(sidecar) or {}).get('gallery')
+            if gallery:
+                mapping.setdefault(short_id(gallery['gallery_id']), folder)
+                break
+    return mapping
+
+
+def gallery_owner(url):
+    match = re.search(r'/photos/([^/]+)/galleries/', url or '')
+    return match.group(1) if match else None
+
+
+def gallery_sources(index):
+    """Who made each gallery on disk, and whether it is one of yours."""
+    yours = {gallery_owner(o.get('gallery_url'))
+             for entry in index.values() for o in entry['occurrences']
+             if o['type'] == 'gallery'} - {None}
+    sources = {}
+    root = os.path.join(OUTPUT_DIR, GALLERIES_DIR)
+    if not os.path.isdir(root):
+        return sources
+    for name in sorted(os.listdir(root)):
+        folder = os.path.join(GALLERIES_DIR, name)
+        files = scan_folder(folder)
+        for filename in files.values():
+            sidecar = os.path.join(OUTPUT_DIR, folder, os.path.splitext(filename)[0] + ".json")
+            gallery = (read_json(sidecar) or {}).get('gallery') or {}
+            owner = gallery_owner(gallery.get('gallery_url'))
+            if owner:
+                sources[folder] = {
+                    'folder':      folder,
+                    'title':       gallery.get('title'),
+                    'gallery_url': gallery.get('gallery_url'),
+                    'owner':       owner,
+                    'yours':       owner in yours if yours else None,
+                    'photos':      len(files),
+                }
+                break
+    return sources
+
+
+def destinations(entry, folders):
+    """The folders a photo belongs in, favourites first."""
+    wanted = {}
+    for occ in entry['occurrences']:
+        if occ['type'] == 'favourite':
+            wanted[FAVOURITES_DIR] = None
+            continue
+        gid = short_id(occ['gallery_id'])
+        if gid not in folders:
+            folder = os.path.join(GALLERIES_DIR, slugify(occ['gallery_title']) or gid)
+            if folder in folders.values():
+                folder = f"{folder}-{gid}"
+            folders[gid] = folder
+        wanted[folders[gid]] = occ
+    return wanted
+
+
+def place(source, folder, occurrence, move=False):
+    """Copy (or move) an image and its sidecar into folder."""
+    target = os.path.join(OUTPUT_DIR, folder)
+    os.makedirs(target, exist_ok=True)
+    image = os.path.join(target, os.path.basename(source))
+    old_json = os.path.splitext(source)[0] + ".json"
+    new_json = os.path.splitext(image)[0] + ".json"
+    meta = read_json(old_json)
+
+    if source != image:
+        if move:
+            os.replace(source, image)
+            os.replace(old_json, new_json)
+        else:
+            shutil.copy2(source, image)
+
+    meta.pop('gallery', None)
+    if occurrence:
+        meta['gallery'] = {
+            "gallery_id":  short_id(occurrence['gallery_id']),
+            "title":       occurrence['gallery_title'],
+            "gallery_url": occurrence.get('gallery_url', ''),
+        }
+    write_json(new_json, meta)
+    return image
+
+
+def record_in_gallery_manifest(folder, photo_id, filename, title):
+    """Keeps flickr_gallery_download.py from downloading the same photo again."""
+    path = os.path.join(OUTPUT_DIR, folder, "_gallery_manifest.json")
+    data = read_json(path) or {}
+    if photo_id not in data:
+        data[photo_id] = {
+            "title":      title,
+            "filename":   filename,
+            "downloaded": datetime.datetime.now(datetime.UTC).isoformat().replace('+00:00', 'Z'),
+        }
+        write_json(path, data)
+
+
+def sync(flickr, index, manifest, reset=False, dry_run=False):
+    folders = existing_gallery_folders()
+    root = os.path.join(OUTPUT_DIR, GALLERIES_DIR)
+    on_disk = {FAVOURITES_DIR: scan_folder(FAVOURITES_DIR)}
+    if os.path.isdir(root):
+        for name in os.listdir(root):
+            folder = os.path.join(GALLERIES_DIR, name)
+            on_disk[folder] = scan_folder(folder)
+    loose = scan_folder("")
+    counts = {"downloaded": 0, "copied": 0, "moved": 0, "unchanged": 0, "failed": 0}
+
+    for i, (pid, entry) in enumerate(index.items(), 1):
+        wanted = destinations(entry, folders)
+        if not wanted:
+            continue
+        title = entry['photo'].get('title', '') or pid
+        first = next(iter(wanted))
+        have = {f: os.path.join(OUTPUT_DIR, f, files[pid])
+                for f, files in on_disk.items() if pid in files}
+        record = manifest.get(pid, {})
+        changed = False
+
+        # Files left at the top level by the old script move into their folder
+        if pid in loose and first not in have:
+            changed = True
+            counts["moved"] += 1
+            source = os.path.join(OUTPUT_DIR, loose[pid])
+            have[first] = source if dry_run else place(source, first, wanted[first], move=True)
+
+        known = pid in manifest
+        if reset or (not have and not known):
+            changed = True
+            counts["downloaded"] += 1
+            if dry_run:
+                have[first] = os.path.join(OUTPUT_DIR, first, f"{pid}.jpg")
+            else:
+                print(f"[{i}/{len(index)}]", end=' ')
+                target = os.path.join(OUTPUT_DIR, first)
+                os.makedirs(target, exist_ok=True)
+                result = {}
+                process_photo(flickr, pid, entry, output_dir=target, manifest=result)
+                if pid not in result:
+                    counts["downloaded"] -= 1
+                    counts["failed"] += 1
+                    continue
+                record['size_label'] = result[pid]['size_label']
+                record['downloaded_at'] = result[pid]['date_accessed']
+                have = {first: place(os.path.join(target, result[pid]['filename']), first, wanted[first])}
+
+        source = next(iter(have.values()), None)   # None: files moved elsewhere
+        for folder, occurrence in (wanted.items() if source else []):
+            if folder not in have:
+                changed = True
+                counts["copied"] += 1
+                have[folder] = (os.path.join(OUTPUT_DIR, folder, os.path.basename(source))
+                                if dry_run else place(source, folder, occurrence))
+            if occurrence and not dry_run:
+                record_in_gallery_manifest(folder, pid, os.path.basename(have[folder]), title)
+
+        if not changed:
+            counts["unchanged"] += 1
+
+        if not dry_run:
+            record.pop('filename', None)
+            record.update(
+                title=title,
+                files=sorted({f for f in record.get('files', []) if os.path.dirname(f)}
+                             | {os.path.relpath(p, OUTPUT_DIR) for p in have.values()}),
+                occurrences=entry['occurrences'],
+            )
+            manifest[pid] = record
+            if changed:
+                save_manifest(manifest)
+
+    if not dry_run:
+        # Also list photos on disk that are no longer favourited or in your galleries
+        for folder, files in {**on_disk, "": scan_folder("")}.items():
+            for pid, filename in files.items():
+                if pid not in index:
+                    record = manifest.setdefault(pid, {})
+                    record.pop('filename', None)
+                    path = os.path.join(folder, filename)
+                    record['files'] = sorted(set(record.get('files', [])) | {path})
+
+        # Record credits, licences and whose gallery each photo came from
+        sources = gallery_sources(index)
+        for record in manifest.values():
+            record_details(record)
+            galleries = {g['folder']: g for g in record.get('galleries', [])}
+            for f in record.get('files', []):
+                folder = os.path.dirname(f)
+                if folder in sources:
+                    galleries[folder] = {k: sources[folder][k] for k in ('folder', 'owner', 'yours')}
+            record['galleries'] = list(galleries.values())
+        save_manifest(manifest)
+
+    return counts
+
+
 # ─── MAIN ─────────────────────────────────────────────────────────────────────
 
 def main():
@@ -524,39 +773,40 @@ def main():
     )
     parser.add_argument(
         '--reset', action='store_true',
-        help='Clear the download manifest and re-download everything'
+        help='Download everything again, keeping the manifest'
+    )
+    parser.add_argument(
+        '--dry-run', action='store_true',
+        help='Show what would be moved, copied and downloaded, without changing anything'
     )
     args = parser.parse_args()
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-    if args.reset and os.path.exists(MANIFEST):
-        os.remove(MANIFEST)
-        print("Manifest cleared. All images will be re-downloaded.\n")
-
     manifest = load_manifest()
     flickr   = get_flickr()
 
-    user_info = flickr.test.login()
+    user_info = polite(flickr.test.login)
     user_id   = user_info['user']['id']
     username  = user_info['user']['username']['_content']
     print(f"Logged in as: {username} ({user_id})\n")
 
     index = build_index(flickr, user_id)
 
-    already_done = sum(1 for pid in index if pid in manifest)
-    to_download  = len(index) - already_done
-    print(f"Photos in index:      {len(index)}")
-    print(f"Already downloaded:   {already_done}")
-    print(f"To download now:      {to_download}\n")
+    backup = os.path.join(OUTPUT_DIR, "_manifest.backup.json")
+    if not args.dry_run and os.path.exists(MANIFEST) and not os.path.exists(backup):
+        shutil.copy2(MANIFEST, backup)
 
-    for i, (photo_id, entry) in enumerate(index.items(), 1):
-        print(f"[{i}/{len(index)}]", end=' ')
-        process_photo(flickr, photo_id, entry, output_dir=OUTPUT_DIR, manifest=manifest)
-        save_manifest(manifest)
+    counts = sync(flickr, index, manifest, reset=args.reset, dry_run=args.dry_run)
 
-    print(f"\nFinished. {len(manifest)} photos in manifest.")
-    print(f"Files saved to: {os.path.abspath(OUTPUT_DIR)}")
+    print("\nDry run, nothing changed. It would have:" if args.dry_run else "\nFinished.")
+    for label, n in counts.items():
+        print(f"  {label}: {n}")
+    print("\nGallery folders already on disk:")
+    for g in gallery_sources(index).values():
+        whose = "yours" if g['yours'] else f"by {g['owner']}"
+        print(f"  {g['folder']}: {g['photos']} photos ({whose})")
+    print(f"\nFolder: {os.path.abspath(OUTPUT_DIR)}")
 
 
 if __name__ == '__main__':

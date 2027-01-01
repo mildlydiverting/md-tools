@@ -34,12 +34,15 @@ import os
 import re
 import sys
 import json
+import shutil
 import time
 import argparse
 import datetime
 import requests
 import flickrapi
 from dotenv import load_dotenv
+from flickr_throttle import polite
+import flickr_manifest as main_record
 
 # ─── CONFIG ──────────────────────────────────────────────────────────────────
 
@@ -49,9 +52,6 @@ API_KEY    = os.getenv("FLICKR_API_KEY", "")
 API_SECRET = os.getenv("FLICKR_API_SECRET", "")
 
 BASE_OUTPUT_DIR = "./flickr_downloads/galleries"
-
-# Rate limit: pause between API calls (seconds)
-RATE_DELAY = 0.5
 
 # Image size preference, largest first, capped at ~3K.
 # Falls through to next if a size isn't available.
@@ -158,7 +158,7 @@ def gallery_id_from_url(url):
 
 def get_gallery_info(flickr, gallery_id):
     """Fetch gallery title, description, and owner NSID."""
-    resp = flickr.galleries.getInfo(gallery_id=gallery_id)
+    resp = polite(flickr.galleries.getInfo, gallery_id=gallery_id)
     gallery = resp['gallery']
     return {
         'gallery_id':    gallery_id,
@@ -172,13 +172,13 @@ def get_gallery_info(flickr, gallery_id):
 
 def get_my_galleries(flickr):
     """Return list of gallery info dicts for the authenticated user."""
-    user_resp = flickr.test.login()
+    user_resp = polite(flickr.test.login)
     nsid = user_resp['user']['id']
 
     galleries = []
     page = 1
     while True:
-        resp = flickr.galleries.getList(user_id=nsid, per_page=100, page=page)
+        resp = polite(flickr.galleries.getList, user_id=nsid, per_page=100, page=page)
         items = resp.get('galleries', {}).get('gallery', [])
         if not items:
             break
@@ -195,7 +195,6 @@ def get_my_galleries(flickr):
         if page >= pages:
             break
         page += 1
-        time.sleep(RATE_DELAY)
 
     return galleries
 
@@ -207,7 +206,7 @@ def get_gallery_photos(flickr, gallery_id):
     photos = []
     page = 1
     while True:
-        resp = flickr.galleries.getPhotos(
+        resp = polite(flickr.galleries.getPhotos,
             gallery_id=gallery_id,
             extras='description,tags,owner_name,license,date_upload,date_taken,date_taken_granularity,geo',
             per_page=100,
@@ -221,31 +220,21 @@ def get_gallery_photos(flickr, gallery_id):
         if page >= pages:
             break
         page += 1
-        time.sleep(RATE_DELAY)
     return photos
 
 
-def get_best_size(flickr, photo_id):
-    """Return (url, size_label, ext) for the largest acceptable size."""
-    resp = flickr.photos.getSizes(photo_id=photo_id)
-    sizes = {s['label']: s for s in resp.get('sizes', {}).get('size', [])}
-    for label in SIZE_PREFERENCE:
-        if label in sizes:
-            src = sizes[label]['source']
-            ext = os.path.splitext(src.split('?')[0])[1] or '.jpg'
-            return src, label, ext
-    # Fallback: largest available
-    if sizes:
-        largest = list(sizes.values())[-1]
-        src = largest['source']
-        ext = os.path.splitext(src.split('?')[0])[1] or '.jpg'
-        return src, largest['label'], ext
-    return None, None, None
+def get_sizes(flickr, photo_id):
+    """(url, size_label, ext) for each acceptable size, best first."""
+    resp = polite(flickr.photos.getSizes, photo_id=photo_id)
+    sizes = {s['label']: s['source'] for s in resp.get('sizes', {}).get('size', [])}
+    labels = [l for l in SIZE_PREFERENCE if l in sizes] or list(sizes)[-1:]
+    return [(sizes[l], l, os.path.splitext(sizes[l].split('?')[0])[1] or '.jpg')
+            for l in labels]
 
 
 def get_photo_info(flickr, photo_id):
     """Fetch full photo info including location."""
-    resp = flickr.photos.getInfo(photo_id=photo_id)
+    resp = polite(flickr.photos.getInfo, photo_id=photo_id)
     return resp.get('photo', {})
 
 
@@ -284,7 +273,7 @@ def get_exif(flickr, photo_id):
     or None if the owner has disabled EXIF access.
     """
     try:
-        resp = flickr.photos.getExif(photo_id=photo_id)
+        resp = polite(flickr.photos.getExif, photo_id=photo_id)
         exif_list = resp.get('photo', {}).get('exif', [])
     except Exception:
         return None
@@ -413,22 +402,38 @@ def build_metadata(photo_stub, photo_info, gallery_info, src_url, size_label, ex
 # ─── DOWNLOADER ───────────────────────────────────────────────────────────────
 
 def download_image(src_url, dest_path):
-    """Download an image file to dest_path. Returns True on success."""
-    try:
-        resp = requests.get(src_url, timeout=30, stream=True)
-        resp.raise_for_status()
-        with open(dest_path, 'wb') as f:
-            for chunk in resp.iter_content(chunk_size=8192):
-                f.write(chunk)
-        return True
-    except Exception as e:
-        print(f"    ✗ Download failed: {e}")
-        return False
+    """Download an image file to dest_path. Raises if the request fails."""
+    resp = requests.get(src_url, timeout=30, stream=True)
+    resp.raise_for_status()
+    with open(dest_path, 'wb') as f:
+        for chunk in resp.iter_content(chunk_size=8192):
+            f.write(chunk)
+
+
+# ─── MAIN RECORD ─────────────────────────────────────────────────────────────
+
+def gallery_entry(gallery_info, folder, my_nsid):
+    match = re.search(r'/photos/([^/]+)/galleries/', gallery_info.get('gallery_url') or '')
+    return {
+        'folder': folder,
+        'owner':  match.group(1) if match else gallery_info.get('owner_nsid'),
+        'yours':  gallery_info.get('owner_nsid') == my_nsid,
+    }
+
+
+def copy_from_disk(source, out_dir, gallery_info):
+    """Copy a photo we already have into this gallery's folder."""
+    image = os.path.join(out_dir, os.path.basename(source))
+    shutil.copy2(source, image)
+    meta = main_record.read_json(os.path.splitext(source)[0] + ".json")
+    meta['gallery'] = {k: gallery_info[k] for k in ('gallery_id', 'title', 'gallery_url')}
+    main_record.write_json(os.path.splitext(image)[0] + ".json", meta)
+    return image
 
 
 # ─── GALLERY PROCESSOR ───────────────────────────────────────────────────────
 
-def process_gallery(flickr, gallery_info, reset=False):
+def process_gallery(flickr, gallery_info, my_nsid, reset=False):
     """Download all photos in a gallery into a slug-named subfolder."""
     slug      = slugify(gallery_info['title']) or gallery_info['gallery_id']
     out_dir   = os.path.join(BASE_OUTPUT_DIR, slug)
@@ -437,6 +442,8 @@ def process_gallery(flickr, gallery_info, reset=False):
     os.makedirs(out_dir, exist_ok=True)
 
     manifest = {} if reset else load_manifest(manifest_path)
+    record   = main_record.load_manifest()
+    entry    = gallery_entry(gallery_info, os.path.join('galleries', os.path.basename(out_dir)), my_nsid)
 
     print(f"\n{'─'*60}")
     print(f"Gallery: {gallery_info['title']}  ({gallery_info['photo_count']} photos)")
@@ -454,41 +461,56 @@ def process_gallery(flickr, gallery_info, reset=False):
         photo_id = photo['id']
         title    = photo.get('title', photo_id)
 
-        if photo_id in manifest and not reset:
+        if not reset and (photo_id in manifest or photo_id in record):
+            # Already have it: copy it here if it's still on disk, never re-download
+            here = os.path.join(out_dir, manifest.get(photo_id, {}).get('filename', ''))
+            if not os.path.isfile(here):
+                source = main_record.existing_file(record.get(photo_id, {}))
+                here = None
+                if source and photo_id not in manifest:
+                    here = copy_from_disk(source, out_dir, gallery_info)
+                    manifest[photo_id] = {
+                        'title':      title,
+                        'filename':   os.path.basename(here),
+                        'downloaded': record[photo_id].get('downloaded_at', ''),
+                    }
+                    save_manifest(manifest_path, manifest)
+            if here:
+                main_record.add_file(record, photo_id, here, entry)
             skipped += 1
             continue
 
         print(f"  [{photo_id}] {title[:50]}")
 
-        # Full info (for description, location, dates, license)
-        time.sleep(RATE_DELAY)
-        photo_info = get_photo_info(flickr, photo_id)
+        try:
+            # Full info (for description, location, dates, license)
+            photo_info = get_photo_info(flickr, photo_id)
 
-        # EXIF/IPTC (optional — some owners disable this)
-        time.sleep(RATE_DELAY)
-        exif = get_exif(flickr, photo_id)
+            # EXIF/IPTC (optional — some owners disable this)
+            exif = get_exif(flickr, photo_id)
 
-        # Best available size
-        time.sleep(RATE_DELAY)
-        src_url, size_label, ext = get_best_size(flickr, photo_id)
-
-        if not src_url:
-            print(f"    ✗ No downloadable size found — skipping")
+            # Sizes, best first. Flickr sometimes lists a file that is missing,
+            # so on a 404 try the next size down.
+            sizes = get_sizes(flickr, photo_id)
+            if not sizes:
+                raise ValueError("No downloadable size found")
+            for src_url, size_label, ext in sizes:
+                img_path = os.path.join(out_dir, f"{photo_id}{ext}")
+                print(f"    → {size_label}  {src_url[-50:]}")
+                try:
+                    polite(download_image, src_url, img_path)
+                    break
+                except Exception as e:
+                    if '404 Client Error' not in str(e) or src_url == sizes[-1][0]:
+                        raise
+        except Exception as e:
+            # Not recorded in the manifest, so the next run retries it
+            print(f"    ✗ Skipped: {e}")
             failed += 1
             continue
 
-        img_path  = os.path.join(out_dir, f"{photo_id}{ext}")
         json_path = os.path.join(out_dir, f"{photo_id}.json")
-
-        # Build metadata
         metadata = build_metadata(photo, photo_info, gallery_info, src_url, size_label, exif=exif)
-
-        # Download image
-        print(f"    → {size_label}  {src_url[-50:]}")
-        ok = download_image(src_url, img_path)
-        if not ok:
-            failed += 1
-            continue
 
         # Save JSON
         with open(json_path, 'w', encoding='utf-8') as f:
@@ -500,8 +522,11 @@ def process_gallery(flickr, gallery_info, reset=False):
             'downloaded': metadata['date_accessed'],
         }
         save_manifest(manifest_path, manifest)
+        main_record.add_file(record, photo_id, img_path, entry)
+        main_record.save_manifest(record)
         downloaded += 1
 
+    main_record.save_manifest(record)
     print(f"\n  Done: {downloaded} downloaded, {skipped} skipped, {failed} failed")
     return downloaded, skipped, failed
 
@@ -520,14 +545,14 @@ def main():
 
     flickr = get_flickr()
     os.makedirs(BASE_OUTPUT_DIR, exist_ok=True)
+    my_nsid = polite(flickr.test.login)['user']['id']
 
     # ── Single gallery mode ──────────────────────────────────────────────────
     if args.gallery_url or args.gallery_id:
         gid = args.gallery_id or gallery_id_from_url(args.gallery_url)
         print(f"Fetching info for gallery {gid}…")
-        time.sleep(RATE_DELAY)
         gallery_info = get_gallery_info(flickr, gid)
-        process_gallery(flickr, gallery_info, reset=args.reset)
+        process_gallery(flickr, gallery_info, my_nsid, reset=args.reset)
 
     # ── All my galleries mode ────────────────────────────────────────────────
     else:
@@ -535,7 +560,7 @@ def main():
         galleries = get_my_galleries(flickr)
         print(f"Found {len(galleries)} galleries\n")
         for g in galleries:
-            process_gallery(flickr, g, reset=args.reset)
+            process_gallery(flickr, g, my_nsid, reset=args.reset)
 
     print("\n✓ All done.")
 
